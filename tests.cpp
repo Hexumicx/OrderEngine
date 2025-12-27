@@ -14,8 +14,8 @@ void assert_true(bool condition, const std::string& message) {
 
 void test_full_match_buy_order() {
     Engine engine;
-    Order buy_order(1, 100, 1.0f, 10, "buy");
-    Order sell_order(2, 100, 0.5f, 10, "sell");
+    Order buy_order(1, 100, 1.0f, 10, Side::BUY);
+    Order sell_order(2, 100, 0.5f, 10, Side::SELL);
 
     engine.match_order(sell_order);
     engine.match_order(buy_order);
@@ -27,8 +27,8 @@ void test_full_match_buy_order() {
 
 void test_partial_match_sell_order() {
     Engine engine;
-    Order buy_order(1, 100, 1.0f, 5, "buy");
-    Order sell_order(2, 100, 0.5f, 10, "sell");
+    Order buy_order(1, 100, 1.0f, 5, Side::BUY);
+    Order sell_order(2, 100, 0.5f, 10, Side::SELL);
 
     engine.match_order(buy_order);
     engine.match_order(sell_order);

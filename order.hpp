@@ -1,13 +1,18 @@
 #pragma once
 #include <string>
 
+enum class Side: uint8_t {
+    BUY,
+    SELL
+};
+
 struct Order{
     int order_id;
-    int price;
+    uint64_t price;
     float timestamp;
     int quantity;
-    std::string type; // "buy" or "sell"
+    Side side;
     
-    Order(int id, int p, float time, int qty, const std::string& t)
-        : order_id(id), price(p), timestamp(time), quantity(qty), type(t) {}
+    Order(int id, int p, float time, int qty, Side s)
+        : order_id(id), price(p), timestamp(time), quantity(qty), side(s) {}
 };
