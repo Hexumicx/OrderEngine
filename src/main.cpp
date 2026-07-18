@@ -1,6 +1,7 @@
 #include <iostream>
 #include <list>
 #include <map>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -14,7 +15,7 @@ enum class Side {
     Sell,
 };
 
-using OrderId = uint32_t;
+using OrderId = uint64_t;
 using Price = uint32_t;
 using Quantity = uint32_t;
 
@@ -109,10 +110,11 @@ class OrderBook {
         return trades;
     }
 
-    void CancelOrder(OrderId orderId) {
-        if (!orders_lookup_.contains(orderId)) return;
+    void CancelOrder(OrderId order_id) {
+        auto it = orders_lookup_.find(order_id);
+        if (it == orders_lookup_.end()) return;
+        OrderInfo& order_info = it->second;
 
-        OrderInfo& order_info = orders_lookup_.at(orderId);
         if (order_info.side == Side::Buy) {
             if (auto it = bids_.find(order_info.price); it != bids_.end()) {
                 OrderList& orders = it->second;
@@ -130,7 +132,7 @@ class OrderBook {
                 }
             }
         }
-        orders_lookup_.erase(orderId);
+        orders_lookup_.erase(order_id);
     }
 
    private:
@@ -140,13 +142,13 @@ class OrderBook {
 
     Trades MatchTrades(Order& order) {
         Trades trades;
-        trades.reserve(orders_lookup_.size());
+        trades.reserve(16);
 
         if (order.GetSide() == Side::Buy) {
             while (!asks_.empty() && !order.IsFilled()) {
                 auto& [best_ask_price, best_asks] = *asks_.begin();
 
-                if (best_ask_price > order.GetPrice() || order.IsFilled()) return trades;
+                if (best_ask_price > order.GetPrice()) return trades;
 
                 Order& first_ask = *best_asks.begin();
                 Quantity quantity_to_match = std::min(first_ask.GetRemainingQuantity(), order.GetRemainingQuantity());
