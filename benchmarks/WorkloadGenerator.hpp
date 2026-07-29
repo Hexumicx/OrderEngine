@@ -41,19 +41,21 @@ void ProcessCommand(engine::OrderBook& book, const InboundCommand& cmd) {
 
 class OrderBookGenerator {
    public:
-    engine::Price GenerateBidPrice() {
-        engine::Price current_mid_price = book_.GetMidPrice();
+    engine::Price GenerateBidPrice(const engine::OrderBook& book) {
+        engine::Price current_mid_price = book.GetMidPrice();
+        if (current_mid_price == 0) current_mid_price = 10'000;
         engine::Price ticks_away = static_cast<engine::Price>(distance_dist_(rng_)) + 1;
-        return std::max<engine::Price>(0, current_mid_price - ticks_away);
+        return std::max<engine::Price>(1, current_mid_price - ticks_away);
     }
 
-    engine::Price GenerateAskPrice() {
-        engine::Price current_mid_price = book_.GetMidPrice();
+    engine::Price GenerateAskPrice(const engine::OrderBook& book) {
+        engine::Price current_mid_price = book.GetMidPrice();
+        if (current_mid_price == 0) current_mid_price = 10'000;
         engine::Price ticks_away = static_cast<engine::Price>(distance_dist_(rng_)) + 1;
         return current_mid_price + ticks_away;
     }
 
-    engine::Price GeneratePrice(engine::Side side) { return side == engine::Side::Buy ? GenerateBidPrice() : GenerateAskPrice(); }
+    engine::Price GeneratePrice(const engine::OrderBook& book, engine::Side side) { return side == engine::Side::Buy ? GenerateBidPrice(book) : GenerateAskPrice(book); }
 
     engine::Quantity GenerateQuantity() {
         engine::Quantity raw_qty = static_cast<engine::Quantity>(qty_dist_(rng_));
@@ -81,8 +83,8 @@ class OrderBookGenerator {
         // warmup
         for (size_t i = 0; i < num_of_cmds / 10; i++) {
             engine::OrderId order_id = order_id_dist_(rng_);
-            engine::Side side = order_id % 2 ? engine::Side::Buy : engine::Side::Sell;
-            InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(side), side, GenerateOrderType(), GenerateQuantity()};
+            engine::Side side = roll_dist_(rng_) > 50 ? engine::Side::Buy : engine::Side::Sell;
+            InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, engine::OrderType::GoodTillCancel, GenerateQuantity()};
             cmds.push_back(cmd);
             ProcessCommand(book, cmd);
         }
@@ -93,7 +95,7 @@ class OrderBookGenerator {
                 engine::Side side = it->second.side;
                 int roll = roll_dist_(rng_);
                 if (roll <= 70) {
-                    InboundCommand cmd = ModifyOrderCommand{order_id, GeneratePrice(side), GenerateQuantity()};
+                    InboundCommand cmd = ModifyOrderCommand{order_id, GeneratePrice(book, side), GenerateQuantity()};
                     cmds.push_back(cmd);
                     ProcessCommand(book, cmd);
                 } else if (roll <= 90) {
@@ -102,14 +104,14 @@ class OrderBookGenerator {
                     ProcessCommand(book, cmd);
                 } else {
                     // Invalid command
-                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(side), side, GenerateOrderType(), GenerateQuantity()};
+                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, GenerateOrderType(), GenerateQuantity()};
                     cmds.push_back(cmd);
                 }
             } else {
                 int roll = roll_dist_(rng_);
                 engine::Side side = order_id % 2 ? engine::Side::Buy : engine::Side::Sell;
                 if (roll <= 90) {
-                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(side), side, GenerateOrderType(), GenerateQuantity()};
+                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, GenerateOrderType(), GenerateQuantity()};
                     cmds.push_back(cmd);
                     ProcessCommand(book, cmd);
                 } else if (roll <= 95) {
@@ -118,7 +120,7 @@ class OrderBookGenerator {
                     cmds.push_back(cmd);
                 } else {
                     // Invalid Command
-                    InboundCommand cmd = ModifyOrderCommand(order_id, GeneratePrice(side), GenerateQuantity());
+                    InboundCommand cmd = ModifyOrderCommand(order_id, GeneratePrice(book, side), GenerateQuantity());
                     cmds.push_back(cmd);
                 }
             }
@@ -127,7 +129,6 @@ class OrderBookGenerator {
     }
 
    private:
-    engine::OrderBook book_;
     std::mt19937 rng_{42};
     std::uniform_int_distribution<int> roll_dist_{1, 100};
     std::uniform_int_distribution<engine::OrderId> order_id_dist_{1, 20'000};

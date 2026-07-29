@@ -67,6 +67,7 @@ static void BM_OrderBook(benchmark::State& state) {
             ProcessCommand(book, cmd);
             benchmark::DoNotOptimize(book);
         }
+        benchmark::DoNotOptimize(book);
     }
     state.SetItemsProcessed(state.iterations() * cmds.size());
 }
