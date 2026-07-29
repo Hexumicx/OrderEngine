@@ -1,6 +1,0 @@
-n 10 10 10 buy
-n 10 12 20 sell
-n 10 15 40 sell
-r 2
-p
-q
