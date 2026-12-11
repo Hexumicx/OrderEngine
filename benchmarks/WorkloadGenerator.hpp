@@ -92,7 +92,7 @@ class OrderBookGenerator {
         for (size_t i = 0; i < num_of_cmds; i++) {
             engine::OrderId order_id = order_id_dist_(rng_);
             if (auto it = lookup.find(order_id); it != lookup.end()) {
-                engine::Side side = it->second.side;
+                engine::Side side = it->second->side;
                 int roll = roll_dist_(rng_);
                 if (roll <= 70) {
                     InboundCommand cmd = ModifyOrderCommand{order_id, GeneratePrice(book, side), GenerateQuantity()};

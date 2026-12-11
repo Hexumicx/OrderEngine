@@ -24,14 +24,16 @@ TEST(OrderBookTest, TradesSuccess) {
     EXPECT_TRUE(trades.value().size() == 1);
     auto trade = trades.value()[0];
     EXPECT_TRUE(trade.quantity == 100);
-    std::cout << trade.price << std::endl;
     EXPECT_TRUE(trade.price == 10);
+    EXPECT_TRUE(trade.bid_order_id == 1);
+    EXPECT_TRUE(trade.ask_order_id == 2);
 }
 
 TEST(OrderBookTest, ErrorOnSameID) {
     engine::OrderBook book;
     book.AddOrder(1, 10, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100);
-    EXPECT_THROW(book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100), std::invalid_argument);
+    auto trade = book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100);
+    EXPECT_FALSE(trade.has_value());
 }
 
 TEST(OrderBookTest, CancelOrderSuccess) {

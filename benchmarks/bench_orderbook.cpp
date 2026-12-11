@@ -60,9 +60,12 @@ BENCHMARK(BM_CancelOrder);
 static void BM_OrderBook(benchmark::State& state) {
     OrderBookGenerator generator;
     std::vector<InboundCommand> cmds = generator.GenerateCommands();
+    engine::OrderBook book;
 
     for (auto _ : state) {
-        engine::OrderBook book;
+        state.PauseTiming();
+        book.Reset();
+        state.ResumeTiming();
         for (auto& cmd : cmds) {
             ProcessCommand(book, cmd);
             benchmark::DoNotOptimize(book);

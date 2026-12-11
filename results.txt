@@ -11,3 +11,18 @@ Benchmark               Time             CPU   Iterations UserCounters...
 BM_AddOrderGTC   22112086 ns     21935299 ns           29 items_per_second=4.55886M/s
 BM_CancelOrder   10273165 ns     10190132 ns           67 items_per_second=9.81342M/s
 BM_OrderBook      9802403 ns      9709650 ns           76 items_per_second=11.3289M/s
+
+-------------------------------------------------------------------------
+Run on (12 X 2611.2 MHz CPU s)
+CPU Caches:
+  L1 Data 48 KiB (x6)
+  L1 Instruction 32 KiB (x6)
+  L2 Unified 1280 KiB (x6)
+  L3 Unified 12288 KiB (x1)
+Load Average: 0.33, 0.22, 0.14
+-------------------------------------------------------------------------
+Benchmark               Time             CPU   Iterations UserCounters...
+-------------------------------------------------------------------------
+BM_AddOrderGTC   13935090 ns     14069508 ns           47 items_per_second=7.10757M/s
+BM_CancelOrder    7465680 ns      7513915 ns           98 items_per_second=13.3086M/s
+BM_OrderBook      6730948 ns      6755526 ns          105 items_per_second=16.283M/s
