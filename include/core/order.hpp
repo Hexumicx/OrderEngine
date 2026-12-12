@@ -1,6 +1,5 @@
 #pragma once
 #include <cassert>
-#include <stdexcept>
 
 #include "common.hpp"
 

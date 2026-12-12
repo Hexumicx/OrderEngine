@@ -34,20 +34,17 @@ struct overloaded : Ts... {
 
 using InboundCommand = std::variant<AddOrderCommand, CancelOrderCommand, ModifyOrderCommand>;
 
-inline size_t ProcessCommand(engine::OrderBook& book, const InboundCommand& cmd) {
-    return std::visit(
-        overloaded{[&book](const AddOrderCommand& c) -> size_t {
-                       auto res = book.AddOrder(c.order_id, c.price, c.side, c.order_type, c.quantity);
-                       return res.has_value() ? res->size() : 0;
-                   },
-                   [&book](const CancelOrderCommand& c) -> size_t {
-                       return book.CancelOrder(c.order_id) ? 1 : 0;
-                   },
-                   [&book](const ModifyOrderCommand& c) -> size_t {
-                       auto res = book.ModifyOrder(c.order_id, c.price, c.quantity);
-                       return res.has_value() ? res->size() : 0;
-                   }},
-        cmd);
+inline size_t ProcessCommand(engine::OrderBook& book, const InboundCommand& cmd, engine::Trades& trades) {
+    return std::visit(overloaded{[&book, &trades](const AddOrderCommand& c) -> size_t {
+                                     auto res = book.AddOrder(c.order_id, c.price, c.side, c.order_type, c.quantity, trades);
+                                     return res.has_value() ? trades.size() : 0;
+                                 },
+                                 [&book](const CancelOrderCommand& c) -> size_t { return book.CancelOrder(c.order_id) ? 1 : 0; },
+                                 [&book, &trades](const ModifyOrderCommand& c) -> size_t {
+                                     auto res = book.ModifyOrder(c.order_id, c.price, c.quantity, trades);
+                                     return res.has_value() ? trades.size() : 0;
+                                 }},
+                      cmd);
 }
 
 struct WorkloadConfig {
@@ -118,6 +115,7 @@ class OrderBookGenerator {
 
     GeneratedWorkload GenerateWorkload() {
         engine::OrderBook book;
+        engine::Trades trades{64};
         GeneratedWorkload workload;
         workload.warmup_cmds.reserve(config_.warmup_orders);
         workload.cmds.reserve(config_.num_commands);
@@ -133,8 +131,8 @@ class OrderBookGenerator {
                 std::uniform_int_distribution<size_t> idx_dist(0, active_ids.size() - 1);
                 size_t idx = idx_dist(rng_);
                 engine::OrderId id = active_ids[idx];
-                if (auto it = lookup.find(id); it != lookup.end()) {
-                    return it->second;
+                if (engine::Order* order = lookup.Find(id)) {
+                    return order;
                 }
                 active_ids[idx] = active_ids.back();
                 active_ids.pop_back();
@@ -149,23 +147,22 @@ class OrderBookGenerator {
             engine::Price price = GeneratePassivePrice(book, side);
             InboundCommand cmd = AddOrderCommand{order_id, price, side, engine::OrderType::GoodTillCancel, GenerateQuantity()};
             workload.warmup_cmds.push_back(cmd);
-            ProcessCommand(book, cmd);
-            if (lookup.contains(order_id)) {
+            ProcessCommand(book, cmd, trades);
+            if (lookup.Contains(order_id)) {
                 active_ids.push_back(order_id);
             }
         }
-        workload.stats.warmup_resting_orders = lookup.size();
+        workload.stats.warmup_resting_orders = lookup.Size();
 
         // 2. Generate Valid Workload
         for (size_t i = 0; i < config_.num_commands; i++) {
-
             int op_roll = roll_dist_(rng_);
             // Bias Add when low number of orders
-            if (lookup.size() < config_.warmup_orders / 2) {
+            if (lookup.Size() < config_.warmup_orders / 2) {
                 op_roll = 1;
             }
 
-            if (op_roll <= config_.add_pct || lookup.empty()) {
+            if (op_roll <= config_.add_pct || lookup.Empty()) {
                 engine::OrderId order_id = next_order_id++;
                 engine::Side side = roll_dist_(rng_) <= 50 ? engine::Side::Buy : engine::Side::Sell;
                 bool is_aggressive = roll_dist_(rng_) <= config_.aggressive_pct;
@@ -175,13 +172,13 @@ class OrderBookGenerator {
 
                 InboundCommand cmd = AddOrderCommand{order_id, price, side, type, GenerateQuantity()};
                 workload.cmds.push_back(cmd);
-                size_t trades = ProcessCommand(book, cmd);
+                size_t trade_cnts = ProcessCommand(book, cmd, trades);
 
                 workload.stats.adds++;
                 if (is_aggressive) workload.stats.aggressive_adds++;
-                workload.stats.trades_executed += trades;
+                workload.stats.trades_executed += trade_cnts;
 
-                if (lookup.contains(order_id)) {
+                if (lookup.Contains(order_id)) {
                     active_ids.push_back(order_id);
                 }
             } else if (op_roll <= config_.add_pct + config_.cancel_pct) {
@@ -189,26 +186,25 @@ class OrderBookGenerator {
                 if (target != nullptr) {
                     InboundCommand cmd = CancelOrderCommand{target->order_id};
                     workload.cmds.push_back(cmd);
-                    ProcessCommand(book, cmd);
+                    ProcessCommand(book, cmd, trades);
                     workload.stats.cancels++;
                 }
             } else {
                 engine::Order* target = PickActiveOrder();
                 if (target != nullptr) {
                     bool is_aggressive = roll_dist_(rng_) <= config_.aggressive_pct;
-                    engine::Price new_price =
-                        is_aggressive ? GenerateAggressivePrice(book, target->side) : GeneratePassivePrice(book, target->side);
+                    engine::Price new_price = is_aggressive ? GenerateAggressivePrice(book, target->side) : GeneratePassivePrice(book, target->side);
                     InboundCommand cmd = ModifyOrderCommand{target->order_id, new_price, GenerateQuantity()};
                     workload.cmds.push_back(cmd);
-                    size_t trades = ProcessCommand(book, cmd);
+                    size_t trade_cnts = ProcessCommand(book, cmd, trades);
 
                     workload.stats.modifies++;
-                    workload.stats.trades_executed += trades;
+                    workload.stats.trades_executed += trade_cnts;
                 }
             }
         }
 
-        workload.stats.final_resting_orders = lookup.size();
+        workload.stats.final_resting_orders = lookup.Size();
         return workload;
     }
 

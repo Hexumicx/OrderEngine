@@ -1,43 +1,42 @@
 #include "core/orderbook.hpp"
 
 #include <expected>
-#include <stdexcept>
 
 #include "common.hpp"
 #include "core/pool.hpp"
 
 namespace engine {
 
-std::expected<Trades, OrderError> OrderBook::AddOrder(OrderId orderId, Price price, Side side, OrderType orderType, Quantity quantity) {
-    if (orders_lookup_.contains(orderId)) return std::unexpected(OrderError::DuplicateOrderId);
+std::expected<void, OrderError> OrderBook::AddOrder(OrderId order_id, Price price, Side side, OrderType order_type, Quantity quantity, Trades& out_trades) {
+    out_trades.clear();
+    if (orders_lookup_.Contains(order_id)) return std::unexpected(OrderError::DuplicateOrderId);
 
-    Order order = Order(orderId, price, side, orderType, quantity);
+    Order order = Order(order_id, price, side, order_type, quantity);
     if (order.order_type == OrderType::FillOrKill && !CanFullyMatchTrades(order)) return {};
 
     // Attempt to Match with current order
-    Trades trades = MatchTrades(order);
+    MatchTrades(order, out_trades);
 
     if (order.IsFilled()) {
-        return trades;
+        return {};
     }
 
     if (order.order_type == OrderType::GoodTillCancel) {
         Order* allocated_order = pool_.Allocate(order);
-        if (allocated_order == nullptr) [[unlikely]] return std::unexpected(OrderError::PoolExhausted);
+        if (allocated_order == nullptr) [[unlikely]]
+            return std::unexpected(OrderError::PoolExhausted);
 
         PriceLevel& target_list = order.side == Side::Buy ? bids_[order.price] : asks_[order.price];
         target_list.AddOrder(allocated_order);
         target_list.total_volume += allocated_order->remaining_quantity;
-        orders_lookup_[allocated_order->order_id] = allocated_order;
+        orders_lookup_.Insert(allocated_order->order_id, allocated_order);
     }
-
-    return trades;
+    return {};
 }
 
-bool OrderBook::CancelOrder(OrderId orderId) {
-    auto lookup_it = orders_lookup_.find(orderId);
-    if (lookup_it == orders_lookup_.end()) return false;
-    Order* order = lookup_it->second;
+bool OrderBook::CancelOrder(OrderId order_id) {
+    Order* order = orders_lookup_.Erase(order_id);
+    if (order == nullptr) return false;
 
     if (order->side == Side::Buy) {
         if (auto it = bids_.find(order->price); it != bids_.end()) {
@@ -60,19 +59,18 @@ bool OrderBook::CancelOrder(OrderId orderId) {
     }
 
     pool_.Deallocate(order);
-    orders_lookup_.erase(lookup_it);
     return true;
 }
 
-std::expected<Trades, OrderError> OrderBook::ModifyOrder(OrderId orderId, Price price, Quantity quantity) {
-    auto it = orders_lookup_.find(orderId);
-    if (it == orders_lookup_.end()) return std::unexpected(OrderError::OrderNotFound);
-    Order* order = it->second;
+std::expected<void, OrderError> OrderBook::ModifyOrder(OrderId order_id, Price price, Quantity quantity, Trades& out_trades) {
+    out_trades.clear();
+    Order* order = orders_lookup_.Find(order_id);
+    if (order == nullptr) return std::unexpected(OrderError::OrderNotFound);
     Side side = order->side;
     OrderType orderType = order->order_type;
 
-    CancelOrder(orderId);
-    return AddOrder(orderId, price, side, orderType, quantity);
+    CancelOrder(order_id);
+    return AddOrder(order_id, price, side, orderType, quantity, out_trades);
 }
 
 Price OrderBook::GetMidPrice() const noexcept {
@@ -85,17 +83,14 @@ Price OrderBook::GetMidPrice() const noexcept {
     return asks_.empty() ? bids_.begin()->first : asks_.begin()->first;
 }
 
-Trades OrderBook::MatchTrades(Order& order) {
-    Trades trades;
-    trades.reserve(16);
-
+void OrderBook::MatchTrades(Order& order, Trades& out_trades) {
     if (order.side == Side::Buy) {
         while (!asks_.empty() && !order.IsFilled()) {
             auto it = asks_.begin();
             Price best_ask_price = it->first;
             PriceLevel& best_asks = it->second;
 
-            if (best_ask_price > order.price) return trades;
+            if (best_ask_price > order.price) return;
 
             Order& first_ask = *best_asks.head;
             Quantity quantity_to_match = std::min(first_ask.remaining_quantity, order.remaining_quantity);
@@ -104,10 +99,10 @@ Trades OrderBook::MatchTrades(Order& order) {
             order.Fill(quantity_to_match);
             best_asks.total_volume -= quantity_to_match;
 
-            trades.push_back(Trade{order.order_id, first_ask.order_id, best_ask_price, quantity_to_match});
+            out_trades.push_back(Trade{order.order_id, first_ask.order_id, best_ask_price, quantity_to_match});
 
             if (first_ask.IsFilled()) {
-                orders_lookup_.erase(first_ask.order_id);
+                orders_lookup_.Erase(first_ask.order_id);
                 best_asks.PopHead();
                 pool_.Deallocate(&first_ask);
             }
@@ -122,7 +117,7 @@ Trades OrderBook::MatchTrades(Order& order) {
             Price best_bid_price = it->first;
             PriceLevel& best_bids = it->second;
 
-            if (best_bid_price < order.price) return trades;
+            if (best_bid_price < order.price) return;
 
             Order& first_bid = *best_bids.head;
             Quantity quantity_to_match = std::min(first_bid.remaining_quantity, order.remaining_quantity);
@@ -130,11 +125,11 @@ Trades OrderBook::MatchTrades(Order& order) {
             first_bid.Fill(quantity_to_match);
             order.Fill(quantity_to_match);
             best_bids.total_volume -= quantity_to_match;
-            
-            trades.push_back(Trade{first_bid.order_id, order.order_id, best_bid_price, quantity_to_match});
+
+            out_trades.push_back(Trade{first_bid.order_id, order.order_id, best_bid_price, quantity_to_match});
 
             if (first_bid.IsFilled()) {
-                orders_lookup_.erase(first_bid.order_id);
+                orders_lookup_.Erase(first_bid.order_id);
                 best_bids.PopHead();
                 pool_.Deallocate(&first_bid);
             }
@@ -142,10 +137,8 @@ Trades OrderBook::MatchTrades(Order& order) {
             if (best_bids.Empty()) {
                 bids_.erase(it);
             }
-
         }
     }
-    return trades;
 }
 
 bool OrderBook::CanFullyMatchTrades(Order& order) const noexcept {
@@ -167,12 +160,11 @@ bool OrderBook::CanFullyMatchTrades(Order& order) const noexcept {
     return false;
 }
 
-void OrderBook::Reset() noexcept{
+void OrderBook::Reset() noexcept {
     bids_.clear();
     asks_.clear();
-    orders_lookup_.clear();
+    orders_lookup_.Clear();
     pool_.Reset();
-
 }
 
 }  // namespace engine

@@ -17,19 +17,20 @@ static void BM_AddOrderGTC(benchmark::State& state) {
     std::uniform_int_distribution<engine::Quantity> qty_dist(1, 100);
 
     for (size_t i = 0; i < num_orders; i++) {
-        test_orders.push_back({i, (i & 1) == 0 ? bids_dist(rng) : ask_dist(rng),
-                               (i & 1) == 0 ? engine::Side::Buy : engine::Side::Sell, engine::OrderType::GoodTillCancel,
-                               qty_dist(rng)});
+        test_orders.push_back({i, (i & 1) == 0 ? bids_dist(rng) : ask_dist(rng), (i & 1) == 0 ? engine::Side::Buy : engine::Side::Sell,
+                               engine::OrderType::GoodTillCancel, qty_dist(rng)});
     }
 
     engine::OrderBook book;
+    engine::Trades trades;
+    trades.reserve(64);
     for (auto _ : state) {
         state.PauseTiming();
         book.Reset();
         state.ResumeTiming();
         for (size_t i = 0; i < num_orders; i++) {
             const auto& [order_id, price, side, order_type, quantity] = test_orders[i];
-            auto res = book.AddOrder(order_id, price, side, order_type, quantity);
+            auto res = book.AddOrder(order_id, price, side, order_type, quantity, trades);
             benchmark::DoNotOptimize(res);
         }
     }
@@ -49,11 +50,13 @@ static void BM_CancelOrder(benchmark::State& state) {
     }
 
     engine::OrderBook book;
+    engine::Trades trades;
+    trades.reserve(64);
     for (auto _ : state) {
         state.PauseTiming();
         book.Reset();
         for (size_t i = 0; i < num_orders; i++) {
-            book.AddOrder(i, prices[i], engine::Side::Buy, engine::OrderType::GoodTillCancel, 10);
+            book.AddOrder(i, prices[i], engine::Side::Buy, engine::OrderType::GoodTillCancel, 10, trades);
         }
         state.ResumeTiming();
         for (size_t i = 0; i < num_orders; i++) {
@@ -70,17 +73,19 @@ static void BM_OrderBook(benchmark::State& state) {
     OrderBookGenerator generator;
     GeneratedWorkload workload = generator.GenerateWorkload();
     engine::OrderBook book;
+    engine::Trades trades;
+    trades.reserve(64);
 
     for (auto _ : state) {
         state.PauseTiming();
         book.Reset();
         for (const auto& cmd : workload.warmup_cmds) {
-            ProcessCommand(book, cmd);
+            ProcessCommand(book, cmd, trades);
         }
         state.ResumeTiming();
 
         for (const auto& cmd : workload.cmds) {
-            size_t count = ProcessCommand(book, cmd);
+            size_t count = ProcessCommand(book, cmd, trades);
             benchmark::DoNotOptimize(count);
         }
     }
