@@ -1,6 +1,8 @@
+#pragma once
+
 #include <algorithm>
 #include <cstdint>
-#include <limits>
+#include <iostream>
 #include <random>
 #include <variant>
 #include <vector>
@@ -11,7 +13,7 @@ struct AddOrderCommand {
     engine::OrderId order_id;
     engine::Price price;
     engine::Side side;
-    engine::OrderType orderType;
+    engine::OrderType order_type;
     engine::Quantity quantity;
 };
 
@@ -32,106 +34,194 @@ struct overloaded : Ts... {
 
 using InboundCommand = std::variant<AddOrderCommand, CancelOrderCommand, ModifyOrderCommand>;
 
-void ProcessCommand(engine::OrderBook& book, const InboundCommand& cmd) {
-    std::visit(overloaded{[&book](const AddOrderCommand& c) { book.AddOrder(c.order_id, c.price, c.side, c.orderType, c.quantity); },
-                          [&book](const CancelOrderCommand& c) { book.CancelOrder(c.order_id); },
-                          [&book](const ModifyOrderCommand& c) { book.ModifyOrder(c.order_id, c.price, c.quantity); }},
-               cmd);
+inline size_t ProcessCommand(engine::OrderBook& book, const InboundCommand& cmd) {
+    return std::visit(
+        overloaded{[&book](const AddOrderCommand& c) -> size_t {
+                       auto res = book.AddOrder(c.order_id, c.price, c.side, c.order_type, c.quantity);
+                       return res.has_value() ? res->size() : 0;
+                   },
+                   [&book](const CancelOrderCommand& c) -> size_t {
+                       return book.CancelOrder(c.order_id) ? 1 : 0;
+                   },
+                   [&book](const ModifyOrderCommand& c) -> size_t {
+                       auto res = book.ModifyOrder(c.order_id, c.price, c.quantity);
+                       return res.has_value() ? res->size() : 0;
+                   }},
+        cmd);
 }
+
+struct WorkloadConfig {
+    size_t warmup_orders = 20'000;
+    size_t num_commands = 100'000;
+    int add_pct = 50;
+    int cancel_pct = 40;
+    // Remaining (100 - add_pct - cancel_pct) is Modify
+    int aggressive_pct = 20;  // % of Adds that cross the spread
+    int invalid_pct = 2;      // % of commands that are intentionally invalid
+    uint32_t seed = 42;
+};
+
+struct WorkloadStats {
+    size_t adds = 0;
+    size_t aggressive_adds = 0;
+    size_t cancels = 0;
+    size_t modifies = 0;
+    size_t invalid = 0;
+    size_t trades_executed = 0;
+    size_t warmup_resting_orders = 0;
+    size_t final_resting_orders = 0;
+};
+
+struct GeneratedWorkload {
+    std::vector<InboundCommand> warmup_cmds;
+    std::vector<InboundCommand> cmds;
+    WorkloadStats stats;
+};
 
 class OrderBookGenerator {
    public:
-    engine::Price GenerateBidPrice(const engine::OrderBook& book) {
-        engine::Price current_mid_price = book.GetMidPrice();
-        if (current_mid_price == 0) current_mid_price = 10'000;
-        engine::Price ticks_away = static_cast<engine::Price>(distance_dist_(rng_)) + 1;
-        return std::max<engine::Price>(1, current_mid_price - ticks_away);
+    explicit OrderBookGenerator(WorkloadConfig config = {}) : config_(config), rng_(config.seed) {}
+
+    engine::Price GeneratePassivePrice(const engine::OrderBook& book, engine::Side side) {
+        engine::Price mid = GetAnchoredMidPrice(book);
+        engine::Price ticks_away = static_cast<engine::Price>(passive_distance_dist_(rng_)) + 1;
+        if (side == engine::Side::Buy) {
+            return mid > ticks_away ? mid - ticks_away : 1;
+        }
+        return mid + ticks_away;
     }
 
-    engine::Price GenerateAskPrice(const engine::OrderBook& book) {
-        engine::Price current_mid_price = book.GetMidPrice();
-        if (current_mid_price == 0) current_mid_price = 10'000;
-        engine::Price ticks_away = static_cast<engine::Price>(distance_dist_(rng_)) + 1;
-        return current_mid_price + ticks_away;
+    engine::Price GenerateAggressivePrice(const engine::OrderBook& book, engine::Side side) {
+        engine::Price mid = GetAnchoredMidPrice(book);
+        engine::Price ticks_through = static_cast<engine::Price>(aggressive_distance_dist_(rng_)) + 1;
+        if (side == engine::Side::Buy) {
+            return mid + ticks_through;
+        }
+        return mid > ticks_through ? mid - ticks_through : 1;
     }
-
-    engine::Price GeneratePrice(const engine::OrderBook& book, engine::Side side) { return side == engine::Side::Buy ? GenerateBidPrice(book) : GenerateAskPrice(book); }
 
     engine::Quantity GenerateQuantity() {
         engine::Quantity raw_qty = static_cast<engine::Quantity>(qty_dist_(rng_));
         return std::clamp<engine::Quantity>(raw_qty, 1, 10'000);
     }
 
-    engine::OrderType GenerateOrderType() {
+    engine::OrderType GenerateAggressiveOrderType() {
         int roll = roll_dist_(rng_);
-        if (roll <= 70) {
+        if (roll <= 40) {
             return engine::OrderType::GoodTillCancel;
-        } else if (roll <= 90) {
+        } else if (roll <= 75) {
             return engine::OrderType::FillAndKill;
         } else {
             return engine::OrderType::FillOrKill;
         }
     }
 
-    std::vector<InboundCommand> GenerateCommands(size_t num_of_cmds = 100'000) {
+    GeneratedWorkload GenerateWorkload() {
         engine::OrderBook book;
-
-        std::vector<InboundCommand> cmds;
-        cmds.reserve(num_of_cmds);
+        GeneratedWorkload workload;
+        workload.warmup_cmds.reserve(config_.warmup_orders);
+        workload.cmds.reserve(config_.num_commands);
 
         const auto& lookup = book.GetOrderLookup();
-        // warmup
-        for (size_t i = 0; i < num_of_cmds / 10; i++) {
-            engine::OrderId order_id = order_id_dist_(rng_);
-            engine::Side side = roll_dist_(rng_) > 50 ? engine::Side::Buy : engine::Side::Sell;
-            InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, engine::OrderType::GoodTillCancel, GenerateQuantity()};
-            cmds.push_back(cmd);
-            ProcessCommand(book, cmd);
-        }
+        std::vector<engine::OrderId> active_ids;
+        active_ids.reserve(config_.warmup_orders * 2);
 
-        for (size_t i = 0; i < num_of_cmds; i++) {
-            engine::OrderId order_id = order_id_dist_(rng_);
-            if (auto it = lookup.find(order_id); it != lookup.end()) {
-                engine::Side side = it->second->side;
-                int roll = roll_dist_(rng_);
-                if (roll <= 70) {
-                    InboundCommand cmd = ModifyOrderCommand{order_id, GeneratePrice(book, side), GenerateQuantity()};
-                    cmds.push_back(cmd);
+        engine::OrderId next_order_id = 1;
+
+        auto PickActiveOrder = [&]() -> engine::Order* {
+            while (!active_ids.empty()) {
+                std::uniform_int_distribution<size_t> idx_dist(0, active_ids.size() - 1);
+                size_t idx = idx_dist(rng_);
+                engine::OrderId id = active_ids[idx];
+                if (auto it = lookup.find(id); it != lookup.end()) {
+                    return it->second;
+                }
+                active_ids[idx] = active_ids.back();
+                active_ids.pop_back();
+            }
+            return nullptr;
+        };
+
+        // 1. Warmup
+        for (size_t i = 0; i < config_.warmup_orders; i++) {
+            engine::OrderId order_id = next_order_id++;
+            engine::Side side = (i & 1) == 0 ? engine::Side::Buy : engine::Side::Sell;
+            engine::Price price = GeneratePassivePrice(book, side);
+            InboundCommand cmd = AddOrderCommand{order_id, price, side, engine::OrderType::GoodTillCancel, GenerateQuantity()};
+            workload.warmup_cmds.push_back(cmd);
+            ProcessCommand(book, cmd);
+            if (lookup.contains(order_id)) {
+                active_ids.push_back(order_id);
+            }
+        }
+        workload.stats.warmup_resting_orders = lookup.size();
+
+        // 2. Generate Valid Workload
+        for (size_t i = 0; i < config_.num_commands; i++) {
+
+            int op_roll = roll_dist_(rng_);
+            // Bias Add when low number of orders
+            if (lookup.size() < config_.warmup_orders / 2) {
+                op_roll = 1;
+            }
+
+            if (op_roll <= config_.add_pct || lookup.empty()) {
+                engine::OrderId order_id = next_order_id++;
+                engine::Side side = roll_dist_(rng_) <= 50 ? engine::Side::Buy : engine::Side::Sell;
+                bool is_aggressive = roll_dist_(rng_) <= config_.aggressive_pct;
+
+                engine::Price price = is_aggressive ? GenerateAggressivePrice(book, side) : GeneratePassivePrice(book, side);
+                engine::OrderType type = is_aggressive ? GenerateAggressiveOrderType() : engine::OrderType::GoodTillCancel;
+
+                InboundCommand cmd = AddOrderCommand{order_id, price, side, type, GenerateQuantity()};
+                workload.cmds.push_back(cmd);
+                size_t trades = ProcessCommand(book, cmd);
+
+                workload.stats.adds++;
+                if (is_aggressive) workload.stats.aggressive_adds++;
+                workload.stats.trades_executed += trades;
+
+                if (lookup.contains(order_id)) {
+                    active_ids.push_back(order_id);
+                }
+            } else if (op_roll <= config_.add_pct + config_.cancel_pct) {
+                engine::Order* target = PickActiveOrder();
+                if (target != nullptr) {
+                    InboundCommand cmd = CancelOrderCommand{target->order_id};
+                    workload.cmds.push_back(cmd);
                     ProcessCommand(book, cmd);
-                } else if (roll <= 90) {
-                    InboundCommand cmd = CancelOrderCommand{order_id};
-                    cmds.push_back(cmd);
-                    ProcessCommand(book, cmd);
-                } else {
-                    // Invalid command
-                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, GenerateOrderType(), GenerateQuantity()};
-                    cmds.push_back(cmd);
+                    workload.stats.cancels++;
                 }
             } else {
-                int roll = roll_dist_(rng_);
-                engine::Side side = order_id % 2 ? engine::Side::Buy : engine::Side::Sell;
-                if (roll <= 90) {
-                    InboundCommand cmd = AddOrderCommand{order_id, GeneratePrice(book, side), side, GenerateOrderType(), GenerateQuantity()};
-                    cmds.push_back(cmd);
-                    ProcessCommand(book, cmd);
-                } else if (roll <= 95) {
-                    // Invalid Command
-                    InboundCommand cmd = CancelOrderCommand(order_id);
-                    cmds.push_back(cmd);
-                } else {
-                    // Invalid Command
-                    InboundCommand cmd = ModifyOrderCommand(order_id, GeneratePrice(book, side), GenerateQuantity());
-                    cmds.push_back(cmd);
+                engine::Order* target = PickActiveOrder();
+                if (target != nullptr) {
+                    bool is_aggressive = roll_dist_(rng_) <= config_.aggressive_pct;
+                    engine::Price new_price =
+                        is_aggressive ? GenerateAggressivePrice(book, target->side) : GeneratePassivePrice(book, target->side);
+                    InboundCommand cmd = ModifyOrderCommand{target->order_id, new_price, GenerateQuantity()};
+                    workload.cmds.push_back(cmd);
+                    size_t trades = ProcessCommand(book, cmd);
+
+                    workload.stats.modifies++;
+                    workload.stats.trades_executed += trades;
                 }
             }
         }
-        return cmds;
+
+        workload.stats.final_resting_orders = lookup.size();
+        return workload;
     }
 
    private:
-    std::mt19937 rng_{42};
+    engine::Price GetAnchoredMidPrice(const engine::OrderBook& book) const noexcept {
+        engine::Price mid = book.GetMidPrice();
+        return mid == 0 ? 10'000 : mid;
+    }
+
+    WorkloadConfig config_;
+    std::mt19937 rng_;
     std::uniform_int_distribution<int> roll_dist_{1, 100};
-    std::uniform_int_distribution<engine::OrderId> order_id_dist_{1, 20'000};
-    std::exponential_distribution<double> distance_dist_{0.5};  // Price
+    std::exponential_distribution<double> passive_distance_dist_{0.15};    // Mean ~6-7 ticks from mid
+    std::exponential_distribution<double> aggressive_distance_dist_{0.4};  // Crosses 1-5 levels
     std::lognormal_distribution<double> qty_dist_{3.5, 1.0};
 };

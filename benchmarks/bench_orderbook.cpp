@@ -1,6 +1,5 @@
 #include <benchmark/benchmark.h>
 
-#include <iostream>
 #include <random>
 #include <vector>
 
@@ -18,16 +17,20 @@ static void BM_AddOrderGTC(benchmark::State& state) {
     std::uniform_int_distribution<engine::Quantity> qty_dist(1, 100);
 
     for (size_t i = 0; i < num_orders; i++) {
-        test_orders.push_back({i, (i & 1) == 0 ? bids_dist(rng) : ask_dist(rng), (i & 1) == 0 ? engine::Side::Buy : engine::Side::Sell,
-                               engine::OrderType::GoodTillCancel, qty_dist(rng)});
+        test_orders.push_back({i, (i & 1) == 0 ? bids_dist(rng) : ask_dist(rng),
+                               (i & 1) == 0 ? engine::Side::Buy : engine::Side::Sell, engine::OrderType::GoodTillCancel,
+                               qty_dist(rng)});
     }
 
+    engine::OrderBook book;
     for (auto _ : state) {
-        engine::OrderBook book;
+        state.PauseTiming();
+        book.Reset();
+        state.ResumeTiming();
         for (size_t i = 0; i < num_orders; i++) {
-            auto [orderid, price, side, orderType, quantity] = test_orders[i];
-            book.AddOrder(orderid, price, side, orderType, quantity);
-            benchmark::DoNotOptimize(book);
+            const auto& [order_id, price, side, order_type, quantity] = test_orders[i];
+            auto res = book.AddOrder(order_id, price, side, order_type, quantity);
+            benchmark::DoNotOptimize(res);
         }
     }
     state.SetItemsProcessed(state.iterations() * num_orders);
@@ -36,20 +39,26 @@ BENCHMARK(BM_AddOrderGTC);
 
 static void BM_CancelOrder(benchmark::State& state) {
     const size_t num_orders = 100'000;
-    std::vector<engine::OrderId> test_orderids;
 
     std::mt19937 rng{42};
     std::uniform_int_distribution<engine::Price> price_dist(1, 1000);
+    std::vector<engine::Price> prices;
+    prices.reserve(num_orders);
+    for (size_t i = 0; i < num_orders; i++) {
+        prices.push_back(price_dist(rng));
+    }
 
+    engine::OrderBook book;
     for (auto _ : state) {
         state.PauseTiming();
-        engine::OrderBook book;
+        book.Reset();
         for (size_t i = 0; i < num_orders; i++) {
-            book.AddOrder(i, price_dist(rng), engine::Side::Buy, engine::OrderType::GoodTillCancel, 10);
+            book.AddOrder(i, prices[i], engine::Side::Buy, engine::OrderType::GoodTillCancel, 10);
         }
         state.ResumeTiming();
         for (size_t i = 0; i < num_orders; i++) {
-            book.CancelOrder(i);
+            bool cancelled = book.CancelOrder(i);
+            benchmark::DoNotOptimize(cancelled);
         }
     }
 
@@ -59,20 +68,29 @@ BENCHMARK(BM_CancelOrder);
 
 static void BM_OrderBook(benchmark::State& state) {
     OrderBookGenerator generator;
-    std::vector<InboundCommand> cmds = generator.GenerateCommands();
+    GeneratedWorkload workload = generator.GenerateWorkload();
     engine::OrderBook book;
 
     for (auto _ : state) {
         state.PauseTiming();
         book.Reset();
-        state.ResumeTiming();
-        for (auto& cmd : cmds) {
+        for (const auto& cmd : workload.warmup_cmds) {
             ProcessCommand(book, cmd);
-            benchmark::DoNotOptimize(book);
         }
-        benchmark::DoNotOptimize(book);
+        state.ResumeTiming();
+
+        for (const auto& cmd : workload.cmds) {
+            size_t count = ProcessCommand(book, cmd);
+            benchmark::DoNotOptimize(count);
+        }
     }
-    state.SetItemsProcessed(state.iterations() * cmds.size());
+
+    state.SetItemsProcessed(state.iterations() * workload.cmds.size());
+    state.counters["trades"] = static_cast<double>(workload.stats.trades_executed);
+    state.counters["adds"] = static_cast<double>(workload.stats.adds);
+    state.counters["cancels"] = static_cast<double>(workload.stats.cancels);
+    state.counters["modifies"] = static_cast<double>(workload.stats.modifies);
+    state.counters["resting"] = static_cast<double>(workload.stats.final_resting_orders);
 }
 BENCHMARK(BM_OrderBook);
 
