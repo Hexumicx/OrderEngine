@@ -4,21 +4,24 @@
 
 TEST(OrderBookTest, AddBuyOrder) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     auto out = book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
     EXPECT_TRUE(out.has_value());
 }
 
 TEST(OrderBookTest, AddSellOrder) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     auto out = book.AddOrder(1, 10, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100, trades);
     EXPECT_TRUE(out.has_value());
 }
 
 TEST(OrderBookTest, outSuccess) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
     auto out = book.AddOrder(2, 8, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100, trades);
     EXPECT_TRUE(out.has_value());
@@ -32,7 +35,8 @@ TEST(OrderBookTest, outSuccess) {
 
 TEST(OrderBookTest, ErrorOnSameID) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     book.AddOrder(1, 10, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100, trades);
     auto out = book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
     EXPECT_FALSE(out.has_value());
@@ -40,7 +44,8 @@ TEST(OrderBookTest, ErrorOnSameID) {
 
 TEST(OrderBookTest, CancelOrderSuccess) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     book.AddOrder(1, 10, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100, trades);
     book.CancelOrder(1);
     auto out = book.AddOrder(2, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
@@ -49,13 +54,14 @@ TEST(OrderBookTest, CancelOrderSuccess) {
 }
 
 TEST(OrderBookTest, CancelOrderFailure) {
-    engine::OrderBook book;
+    engine::OrderBook book(1, 100);
     EXPECT_FALSE(book.CancelOrder(1));
 }
 
 TEST(OrderBookTest, ModifyOrderSuccess) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
     book.AddOrder(2, 11, engine::Side::Sell, engine::OrderType::GoodTillCancel, 100, trades);
     auto out = book.ModifyOrder(1, 11, 100, trades);
@@ -64,7 +70,8 @@ TEST(OrderBookTest, ModifyOrderSuccess) {
 
 TEST(OrderBookTest, ModifyOrderNoExist) {
     engine::OrderBook book;
-    engine::Trades trades{64};
+    engine::Trades trades;
+    trades.reserve(64);
     book.AddOrder(1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100, trades);
     auto out = book.ModifyOrder(2, 11, 100, trades);
     EXPECT_FALSE(out.has_value());

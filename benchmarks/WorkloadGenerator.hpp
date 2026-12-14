@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <iostream>
 #include <random>
 #include <variant>
 #include <vector>
@@ -114,7 +113,7 @@ class OrderBookGenerator {
     }
 
     GeneratedWorkload GenerateWorkload() {
-        engine::OrderBook book;
+        engine::OrderBook book(0, 100'000);
         engine::Trades trades{64};
         GeneratedWorkload workload;
         workload.warmup_cmds.reserve(config_.warmup_orders);

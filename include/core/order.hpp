@@ -6,7 +6,8 @@
 namespace engine {
 
 struct Order {
-    Order(OrderId id, Price p, Side s, OrderType type, Quantity qty) noexcept : order_id(id), price(p), side(s), order_type(type), quantity(qty), remaining_quantity(qty) {}
+    Order(OrderId id, Price p, Side s, OrderType type, Quantity qty) noexcept
+        : order_id(id), price(p), side(s), order_type(type), quantity(qty), remaining_quantity(qty) {}
 
     OrderId order_id;
     Price price;
@@ -26,7 +27,7 @@ struct Order {
 };
 
 struct PriceLevel {
-    void AddOrder(Order* order) {
+    void AddOrder(Order* order) noexcept {
         order->nxt_order = nullptr;
         if (tail == nullptr) {
             order->prev_order = nullptr;
@@ -37,8 +38,15 @@ struct PriceLevel {
             tail->nxt_order = order;
             tail = order;
         }
+        total_volume += order->remaining_quantity;
     }
-    void PopHead() {
+
+    void FillHead(Quantity qty) noexcept {
+        head->Fill(qty);
+        total_volume -= qty;
+    }
+
+    void PopHead() noexcept {
         assert(head != nullptr);
         head = head->nxt_order;
         if (head != nullptr) {
@@ -47,7 +55,8 @@ struct PriceLevel {
             tail = nullptr;
         }
     }
-    void RemoveOrder(Order* order) {
+
+    void RemoveOrder(Order* order) noexcept {
         if (order->prev_order != nullptr) {
             order->prev_order->nxt_order = order->nxt_order;
         } else {
@@ -58,6 +67,7 @@ struct PriceLevel {
         } else {
             tail = order->prev_order;
         }
+        total_volume -= order->remaining_quantity;
     }
 
     bool Empty() const noexcept { return tail == nullptr; }

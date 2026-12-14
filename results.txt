@@ -28,7 +28,6 @@ BM_AddOrderGTC    5633551 ns      5586303 ns          119 items_per_second=17.90
 BM_CancelOrder    6870006 ns      6808629 ns           99 items_per_second=14.6872M/s
 BM_OrderBook      7728074 ns      7656347 ns           83 adds=52.039k cancels=38.241k items_per_second=13.0611M/s modifies=9.72k resting=10k trades=23.298k
 ---Hash Map & Trades---
-Running ./build_release/benchmarks/orderbook_benchmarks
 Run on (12 X 2611.2 MHz CPU s)
 CPU Caches:
   L1 Data 48 KiB (x6)
@@ -42,3 +41,17 @@ Benchmark               Time             CPU   Iterations UserCounters...
 BM_AddOrderGTC    4488029 ns      4488942 ns          126 items_per_second=22.277M/s
 BM_CancelOrder    6907829 ns      6907637 ns          100 items_per_second=14.4767M/s
 BM_OrderBook      4624755 ns      4599507 ns          153 adds=52.039k cancels=38.241k items_per_second=21.7415M/s modifies=9.72k resting=10k trades=23.298k
+---Flat Map---
+Run on (12 X 2611.2 MHz CPU s)
+CPU Caches:
+  L1 Data 48 KiB (x6)
+  L1 Instruction 32 KiB (x6)
+  L2 Unified 1280 KiB (x6)
+  L3 Unified 12288 KiB (x1)
+Load Average: 0.45, 0.30, 0.20
+-------------------------------------------------------------------------
+Benchmark               Time             CPU   Iterations UserCounters...
+-------------------------------------------------------------------------
+BM_AddOrderGTC    2389684 ns      2411075 ns          271 items_per_second=41.4753M/s
+BM_CancelOrder    2073628 ns      2080715 ns          351 items_per_second=48.0604M/s
+BM_OrderBook      4058514 ns      4062906 ns          177 adds=52.039k cancels=38.241k items_per_second=24.6129M/s modifies=9.72k resting=10k trades=23.298k

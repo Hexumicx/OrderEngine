@@ -14,8 +14,7 @@
 #include "core/order.hpp"
 #include "core/orderbook.hpp"
 
-
 int main() {
-    engine::OrderBook order_book = engine::OrderBook();
+    engine::OrderBook order_book{};
     return 0;
 }
