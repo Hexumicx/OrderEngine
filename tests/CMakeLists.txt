@@ -13,7 +13,12 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
-add_executable(orderbook_tests test_orderbook.cpp test_pool.cpp test_ordermap.cpp)
+add_executable(orderbook_tests
+    test_orderbook.cpp
+    test_pool.cpp
+    test_ordermap.cpp
+    test_bookside.cpp
+)
 target_link_libraries(orderbook_tests 
     PRIVATE 
         order_engine_lib
@@ -22,7 +27,4 @@ target_link_libraries(orderbook_tests
 
 include(GoogleTest)
 
-gtest_add_tests(
-    TARGET orderbook_tests
-    SOURCES test_orderbook.cpp
-)
+gtest_discover_tests(orderbook_tests)

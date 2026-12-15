@@ -60,3 +60,17 @@ TEST(PoolTest, MoveConstructor) {
     EXPECT_EQ(pool1.AcquireSlot(), nullptr);
     EXPECT_NE(pool2.AcquireSlot(), nullptr);
 }
+
+TEST(PoolTest, MoveAssignment) {
+    engine::Pool pool1(16);
+    engine::Pool pool2(8);
+
+    engine::Order order1{1, 10, engine::Side::Buy, engine::OrderType::GoodTillCancel, 100};
+    engine::Order* ptr1 = pool1.Allocate(order1);
+    ASSERT_NE(ptr1, nullptr);
+
+    pool2 = std::move(pool1);
+    EXPECT_EQ(pool1.AcquireSlot(), nullptr);
+    EXPECT_NE(pool2.AcquireSlot(), nullptr);
+    pool2.Deallocate(ptr1);
+}

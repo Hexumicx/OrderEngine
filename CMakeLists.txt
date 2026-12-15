@@ -28,5 +28,6 @@ endif()
 add_executable(order_engine src/main.cpp)
 target_link_libraries(order_engine PRIVATE order_engine_lib)
 
+enable_testing()
 add_subdirectory(tests)
 add_subdirectory(benchmarks)
