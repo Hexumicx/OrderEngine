@@ -15,6 +15,7 @@ enum class OrderError : uint8_t {
     OrderNotFound,
     PriceOutOfRange,
     PoolExhausted,
+    InvalidQuantity,
 };
 
 class OrderBook {

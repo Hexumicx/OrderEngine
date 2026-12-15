@@ -13,7 +13,7 @@ FetchContent_MakeAvailable(googletest)
 
 enable_testing()
 
-add_executable(orderbook_tests test_orderbook.cpp)
+add_executable(orderbook_tests test_orderbook.cpp test_pool.cpp test_ordermap.cpp)
 target_link_libraries(orderbook_tests 
     PRIVATE 
         order_engine_lib

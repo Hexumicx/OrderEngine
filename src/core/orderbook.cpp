@@ -9,10 +9,11 @@ namespace engine {
 
 std::expected<void, OrderError> OrderBook::AddOrder(OrderId order_id, Price price, Side side, OrderType order_type, Quantity quantity, Trades& out_trades) {
     out_trades.clear();
-
+    if (quantity == 0) [[unlikely]]
+        return std::unexpected(OrderError::InvalidQuantity);
     if (orders_lookup_.Contains(order_id)) [[unlikely]]
         return std::unexpected(OrderError::DuplicateOrderId);
-    if (price < min_price_ || price > max_price_) [[unlikely]]
+    if (price < min_price_ || price >= max_price_) [[unlikely]]
         return std::unexpected(OrderError::PriceOutOfRange);
 
     Order order = Order(order_id, price, side, order_type, quantity);
@@ -57,17 +58,37 @@ bool OrderBook::CancelOrder(OrderId order_id) {
 std::expected<void, OrderError> OrderBook::ModifyOrder(OrderId order_id, Price price, Quantity quantity, Trades& out_trades) {
     out_trades.clear();
 
-    if (price < min_price_ || price > max_price_) [[unlikely]]
+    if (price < min_price_ || price >= max_price_) [[unlikely]]
         return std::unexpected(OrderError::PriceOutOfRange);
 
     Order* order = orders_lookup_.Find(order_id);
     if (order == nullptr) return std::unexpected(OrderError::OrderNotFound);
 
+    Quantity filled = order->quantity - order->remaining_quantity;
+
+    if (quantity <= filled) {
+        CancelOrder(order_id);
+        return {};
+    }
+    Quantity new_remaining = quantity - filled;
+
+    if (price == order->price && new_remaining <= order->remaining_quantity) {
+        Quantity delta = order->remaining_quantity - new_remaining;
+        order->remaining_quantity = new_remaining;
+        order->quantity = quantity;
+
+        if (order->side == Side::Buy) {
+            bids_.Level(order->price - min_price_).total_volume -= delta;
+        } else {
+            asks_.Level(order->price - min_price_).total_volume -= delta;
+        }
+        return {};
+    }
+
     Side side = order->side;
     OrderType orderType = order->order_type;
-
     CancelOrder(order_id);
-    return AddOrder(order_id, price, side, orderType, quantity, out_trades);
+    return AddOrder(order_id, price, side, orderType, new_remaining, out_trades);
 }
 
 Price OrderBook::GetMidPrice() const noexcept {
